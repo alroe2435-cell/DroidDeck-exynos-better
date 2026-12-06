@@ -1,4 +1,4 @@
-name: Build DroidDeck (Exynos & Xclipse Optimized)
+name: Build DroidDeck (Exynos & Xclipse Auto-Active)
 
 on:
   push:
@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 
 env:
-  # הפעלת אופטימיזציות חומרה עבור מעבדי Exynos ARM64-v8a / ARMv9 ו-Xclipse RDNA
   ANDROID_ABI: arm64-v8a
   EXYNOS_CFLAGS: "-O3 -march=armv8.2-a+crypto+fp16+dotprod -mtune=cortex-a720 -ffast-math -fomit-frame-pointer -flto"
   EXYNOS_LDFLAGS: "-Wl,--gc-sections -Wl,-O3 -flto"
@@ -31,18 +30,11 @@ jobs:
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
 
-      - name: Inject Exynos & Xclipse RDNA Optimizations into Gradle
+      - name: Inject Exynos Hardware Optimizations & Auto-Loader into Kotlin
         run: |
-          echo "Applying Exynos ARM64 & Xclipse hardware optimizations..."
-          
-          # 1. מיקוד הבנייה אך ורק בארכיטקטורת arm64-v8a להאצת הקימפול וביצועים מקסימליים
-          if [ -f "app/build.gradle.kts" ]; then
-            GRADLE_FILE="app/build.gradle.kts"
-          else
-            GRADLE_FILE="app/build.gradle"
-          fi
+          echo "Injecting Exynos ARM64 & Xclipse RDNA runtime hooks..."
 
-          # 2. הוספת דגלי אופטימיזציה של CMake/NDK ושחרור זיכרון ל-Gradle
+          # 1. הוספת אופטימיזציות Gradle ו-R8
           cat << 'EOF' >> gradle.properties
           org.gradle.jvmargs=-Xmx4096m -XX:+UseParallelGC -Dfile.encoding=UTF-8
           android.useAndroidX=true
@@ -50,10 +42,9 @@ jobs:
           android.enableR8.fullMode=true
           EOF
 
-          # 3. הזרקת משתני סביבה לביצועי Xclipse (RDNA) ו-DXVK לתוך נכסי האפליקציה (Assets)
+          # 2. יצירת קובץ התצורה של Xclipse RDNA ב-Assets
           mkdir -p app/src/main/assets
           cat << 'EOF' > app/src/main/assets/exynos_xclipse_env.conf
-          # Exynos Xclipse (AMD RDNA) Hardware Profile
           RADV_PERFTEST=gpl,nggc,sam,rt
           RADV_TEX_ANISO=4
           MESA_GLTHREAD=true
@@ -63,6 +54,52 @@ jobs:
           VKD3D_CONFIG=dxr11
           __GL_THREADED_OPTIMIZATIONS=1
           EOF
+
+          # 3. יצירת מחלקת Kotlin שמזהה Exynos ומפעילה את ההגדרות בזמן אמת
+          mkdir -p app/src/main/java/com/droiddeck/launcher/exynos
+          cat << 'EOF' > app/src/main/java/com/droiddeck/launcher/exynos/ExynosOptimizer.kt
+          package com.droiddeck.launcher.exynos
+
+          import android.content.Context
+          import android.os.Build
+          import android.system.Os
+          import android.util.Log
+
+          object ExynosOptimizer {
+              fun applyIfExynos(context: Context) {
+                  try {
+                      val hardware = (Build.HARDWARE + " " + Build.BOARD + " " + Build.SOC_MODEL).lowercase()
+                      val isExynos = hardware.contains("exynos") || hardware.contains("s5e") || hardware.contains("universal")
+                      
+                      if (isExynos) {
+                          Log.i("DroidDeck-Exynos", "Exynos SoC detected ($hardware). Applying Xclipse RDNA optimizations...")
+                          context.assets.open("exynos_xclipse_env.conf").bufferedReader().useLines { lines ->
+                              lines.filter { it.isNotBlank() && !it.startsWith("#") && it.contains("=") }
+                                  .forEach { line ->
+                                      val parts = line.split("=", limit = 2)
+                                      Os.setenv(parts[0].trim(), parts[1].trim(), true)
+                                  }
+                          }
+                      }
+                  } catch (e: Exception) {
+                      Log.e("DroidDeck-Exynos", "Failed to apply Exynos optimizations", e)
+                  }
+              }
+          }
+          EOF
+
+          # 4. חיבור אוטומטי של ExynosOptimizer לתוך SessionActivity.kt
+          SESSION_FILE=$(find app/src/main/java -name "SessionActivity.kt" | head -n 1)
+          if [ -n "$SESSION_FILE" ]; then
+            echo "Hooking ExynosOptimizer into $SESSION_FILE"
+            sed -i 's/super.onCreate(savedInstanceState)/super.onCreate(savedInstanceState)\n        com.droiddeck.launcher.exynos.ExynosOptimizer.applyIfExynos(this)/g' "$SESSION_FILE"
+          else
+            echo "Warning: SessionActivity.kt not found, trying MainActivity.kt"
+            MAIN_FILE=$(find app/src/main/java -name "MainActivity.kt" | head -n 1)
+            if [ -n "$MAIN_FILE" ]; then
+              sed -i 's/super.onCreate(savedInstanceState)/super.onCreate(savedInstanceState)\n        com.droiddeck.launcher.exynos.ExynosOptimizer.applyIfExynos(this)/g' "$MAIN_FILE"
+            fi
+          fi
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
@@ -92,10 +129,8 @@ jobs:
           echo "Found APK at: $APK_PATH"
           BUILD_TOOLS_DIR=$(find $ANDROID_HOME/build-tools -maxdepth 1 -type d | sort -V | tail -n 1)
           
-          # יישור זיכרון (Zipalign) לשיפור טעינה ב-Exynos UFS 4.0
           "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$APK_PATH" app-release-aligned.apk
           
-          # יצירת מפתח חתימה מקומי מהיר והחתמת ה-APK
           keytool -genkey -v -keystore exynos-release.keystore -alias exynoskey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
