@@ -41,13 +41,23 @@ jobs:
           rustup target add aarch64-linux-android
           cargo install cargo-ndk
 
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Native Libraries (libproot)
+        env:
+          GITHUB_ACTIONS: "false"
+        run: ./gradlew :app:externalNativeBuildRelease -PndkVersion=${{ env.NDK_VER }} --stacktrace
+
+      - name: Copy built proot binaries for packs
+        run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          find app/build -name "libproot*.so" -exec cp {} app/src/main/jniLibs/arm64-v8a/ \;
+
       - name: Build required Add-on Packs
         run: |
           chmod +x tools/packs/build.sh
           bash tools/packs/build.sh app/build/packs
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
 
       - name: Build Exynos-Only Release APK
         run: ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} --stacktrace --info
