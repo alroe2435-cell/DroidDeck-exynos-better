@@ -22,10 +22,27 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Build Dependencies (Ninja, CMake, Zstd)
+      - name: Inspect and Run Original Repo Build Prep
         run: |
+          # הצגת קובץ ה-build.yml המקורי מההיסטוריה כדי לוודא שכל שלב רץ בדיוק כמו במקור
+          git show HEAD~3:.github/workflows/build.yml || git log -p -n 5 .github/workflows/build.yml | head -n 120
+          
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake unzip zip zstd tar curl wget
+          sudo apt-get install -y ninja-build cmake unzip zip zstd tar curl wget autoconf automake libtool pkg-config
+
+          # מציאת הנתיב של ה-NDK המותקן בשרת
+          export ANDROID_NDK_HOME=$(find $ANDROID_HOME/ndk -maxdepth 1 -type d | sort -V | tail -n 1)
+          echo "Using NDK: $ANDROID_NDK_HOME"
+
+          # הרצת סקריפט בניית proot / native אם קיים ב-tools
+          if [ -f "tools/proot/build.sh" ]; then
+            chmod +x tools/proot/build.sh
+            bash tools/proot/build.sh
+          fi
+
+          # הרצת כל סקריפטי ההכנה של החבילות
+          chmod +x tools/packs/build.sh
+          bash tools/packs/build.sh app/build/packs
 
       - name: Inject Exynos Hardware Optimizations & Auto-Loader
         run: |
@@ -90,36 +107,8 @@ jobs:
             fi
           fi
 
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-exynos-v4-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-exynos-v4-
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-
-      - name: Build Native Libraries & Embedded Linux Packs
-        run: |
-          # קודם מייצרים קבצי דמה ריקים כדי ש-Gradle לא יחסום את הערכת הפרויקט
-          mkdir -p app/build/packs
-          touch app/build/packs/proot.tar.zst
-
-          # קימפול ספריות ה-Native (C++/NDK) כולל libproot.so עם אופטימיזציות ARM64
-          ./gradlew externalNativeBuildRelease --no-daemon
-
-          # העתקת קבצי ה-.so המקומפלים אל jniLibs/arm64-v8a אם נוצרו בתיקיית build
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          find app/build -name "libproot*.so" -exec cp -f {} app/src/main/jniLibs/arm64-v8a/ \;
-
-          # בנייה אמיתית של חבילות הלינוקס המוטמעות לאחר שהספריות קיימות
-          rm -f app/build/packs/proot.tar.zst
-          chmod +x tools/packs/build.sh
-          bash tools/packs/build.sh app/build/packs
 
       - name: Build Optimized Release APK
         run: |
