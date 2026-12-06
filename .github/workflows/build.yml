@@ -28,9 +28,10 @@ jobs:
           sudo apt-get install -y ninja-build cmake unzip zip zstd tar curl wget autoconf automake libtool pkg-config
 
           export ANDROID_NDK_HOME=$(find $ANDROID_HOME/ndk -maxdepth 1 -type d | sort -V | tail -n 1)
-          echo "Using NDK: $ANDROID_NDK_HOME"
+          export NDK="$ANDROID_NDK_HOME"
+          echo "Using NDK: $NDK"
 
-          # 1. קימפול proot עם נתיב היעד הנדרש ($1)
+          # 1. קימפול proot עם נתיב היעד ומשתנה NDK
           mkdir -p app/src/main/jniLibs/arm64-v8a
           chmod +x tools/proot/build.sh
           bash tools/proot/build.sh app/src/main/jniLibs/arm64-v8a
