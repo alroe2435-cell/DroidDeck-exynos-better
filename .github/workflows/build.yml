@@ -27,9 +27,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Inject Exynos Hardware Optimizations & Auto-Loader into Kotlin
         run: |
           echo "Injecting Exynos ARM64 & Xclipse RDNA runtime hooks..."
