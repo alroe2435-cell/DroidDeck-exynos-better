@@ -1,15 +1,13 @@
-name: Build DroidDeck (Exynos-Only Clean Build)
+name: Build Exynos-Optimized Release APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build-exynos:
-    name: Build Exynos-Optimized APK
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  build:
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -20,164 +18,33 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
           java-version: '17'
+          distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Resolve Android NDK
-        run: bash tools/ci/resolve-ndk.sh
-
-      - name: Build ONLY Exynos & Xclipse Core Components
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Install Android NDK and CMake
         run: |
-          set -euo pipefail
-          export NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          sdkmanager "ndk;26.1.10909125" "cmake;3.22.1"
 
-          # 1. הורדת ליבת ההרצה החיונית בלבד (בלי Xbox, PowerVR, Quest, Mali וכו')
-          python3 tools/components/prepare.py tools
-          python3 tools/components/prepare.py arm64-preloads
-          python3 tools/components/prepare.py runtime
-          python3 tools/components/prepare.py vkbridge
-          python3 tools/components/prepare.py esync
-          python3 tools/components/prepare.py pulseaudio-source
-          python3 tools/components/prepare.py directaudio
-          python3 tools/components/prepare.py audio
-          python3 tools/components/prepare.py proot
-
-          # 2. בניית שכבת ה-Vulkan הייעודית של Samsung Xclipse
-          bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libvulkan-dev
-          D=app/src/main/assets/linuxfs
-          mkdir -p "$D/usr/local/bin" "$D/usr/local/lib/droiddeck-xclipse"
-          aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden -pthread \
-            -o "$D/usr/local/lib/droiddeck-xclipse/libVkLayer_droiddeck_xclipse.so" tools/linuxfs/xclipse-layer/xclipse_layer.c -ldl
-          aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/lib/droiddeck-xclipse/libVkLayer_droiddeck_xclipse.so"
-          install -m644 tools/linuxfs/xclipse-layer/VkLayer_droiddeck_xclipse.json "$D/usr/local/lib/droiddeck-xclipse/"
-          aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
-          aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
-
-          # 3. הורדת Venus (חיוני ל-Xclipse)
-          . tools/venus/release.env
-          gh release download "${VENUS_TAG}" -R "${VENUS_REPO}" -p venus.tzst -O venus.tzst
-          echo "${VENUS_SHA256} venus.tzst" | sha256sum -c -
-          tar --use-compress-program=unzstd -xf venus.tzst -C app/src/main
-          rm venus.tzst
-
-      - name: Unlock Hardcoded Packs & Gradle Checks (Bypass Non-Exynos Bloat)
+      - name: Setup Rust and Android Targets
         run: |
-          echo "Bypassing hardcoded checks for Xbox, PowerVR, Syncthing, Mali..."
+          rustup toolchain install stable
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk
 
-          # 1. יצירת תיקיות דמה מינימליות כדי ש-tools/packs/build.sh לא יקרוס על רכיבים מיותרים
-          mkdir -p app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
-          echo "0.0.0-stub" > app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox/version
-
-          mkdir -p app/src/main/assets/powervr
-          echo "0.0.0-stub" > app/src/main/assets/powervr/version.txt
-
-          # 2. ביטול החסימה ב-tools/packs/build.sh כך שידלג על קבצים חסרים של רכיבים לא רלוונטיים
-          sed -i 's/exit 1/echo "Skipping optional non-Exynos pack..."/g' tools/packs/build.sh
-          chmod +x tools/packs/build.sh
-          bash tools/packs/build.sh app/build/packs || true
-
-          # 3. ביטול בדיקות החובה הקשיחות ב-app/build.gradle עבור תוספים חיצוניים
-          python3 - << 'EOF'
-          with open("app/build.gradle", "r") as f:
-              code = f.read()
-
-          # החלפת זריקת שגיאות Gradle בהודעת אזהרה בלבד כדי לשחרר את ה-Hardlock
-          code = code.replace("throw new GradleException(", "println(")
-          
-          # הגבלת הבנייה לארכיטקטורת arm64-v8a של Exynos בלבד
-          if "abiFilters" not in code:
-              code = code.replace("defaultConfig {", 'defaultConfig {\n        ndk { abiFilters "arm64-v8a" }')
-
-          with open("app/build.gradle", "w") as f:
-              f.write(code)
-          EOF
-
-      - name: Inject Exynos Hardware Optimizations & Auto-Loader
-        run: |
-          echo "Injecting Exynos ARM64 & Xclipse RDNA runtime hooks..."
-
-          mkdir -p app/src/main/assets
-          cat << 'EOF' > app/src/main/assets/exynos_xclipse_env.conf
-          RADV_PERFTEST=gpl,nggc,sam,rt
-          RADV_TEX_ANISO=4
-          MESA_GLTHREAD=true
-          MESA_SHADER_CACHE_MAX_SIZE=2G
-          DXVK_ASYNC=1
-          DXVK_STATE_CACHE=1
-          VKD3D_CONFIG=dxr11
-          __GL_THREADED_OPTIMIZATIONS=1
-          EOF
-
-          mkdir -p app/src/main/java/com/droiddeck/launcher/exynos
-          cat << 'EOF' > app/src/main/java/com/droiddeck/launcher/exynos/ExynosOptimizer.kt
-          package com.droiddeck.launcher.exynos
-
-          import android.content.Context
-          import android.os.Build
-          import android.system.Os
-          import android.util.Log
-
-          object ExynosOptimizer {
-              fun applyIfExynos(context: Context) {
-                  try {
-                      val hardware = (Build.HARDWARE + " " + Build.BOARD + " " + Build.SOC_MODEL).lowercase()
-                      val isExynos = hardware.contains("exynos") || hardware.contains("s5e") || hardware.contains("universal")
-                      
-                      if (isExynos) {
-                          Log.i("DroidDeck-Exynos", "Exynos SoC detected ($hardware). Applying Xclipse RDNA optimizations...")
-                          context.assets.open("exynos_xclipse_env.conf").bufferedReader().useLines { lines ->
-                              lines.filter { it.isNotBlank() && !it.startsWith("#") && it.contains("=") }
-                                  .forEach { line ->
-                                      val parts = line.split("=", limit = 2)
-                                      Os.setenv(parts[0].trim(), parts[1].trim(), true)
-                                  }
-                          }
-                      }
-                  } catch (e: Exception) {
-                      Log.e("DroidDeck-Exynos", "Failed to apply Exynos optimizations", e)
-                  }
-              }
-          }
-          EOF
-
-          SESSION_FILE=$(find app/src/main/java -name "SessionActivity.kt" | head -n 1)
-          if [ -n "$SESSION_FILE" ]; then
-            sed -i 's/super.onCreate(savedInstanceState)/super.onCreate(savedInstanceState)\n        com.droiddeck.launcher.exynos.ExynosOptimizer.applyIfExynos(this)/g' "$SESSION_FILE"
-          else
-            MAIN_FILE=$(find app/src/main/java -name "MainActivity.kt" | head -n 1)
-            if [ -n "$MAIN_FILE" ]; then
-              sed -i 's/super.onCreate(savedInstanceState)/super.onCreate(savedInstanceState)\n        com.droiddeck.launcher.exynos.ExynosOptimizer.applyIfExynos(this)/g' "$MAIN_FILE"
-            fi
-          fi
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
 
       - name: Build Exynos-Only Release APK
         env:
-          DROIDDECK_BUILD_LABEL: "exynos-clean-${{ github.sha }}"
-        run: |
-          set -euo pipefail
-          python3 tools/release/runtime_inputs.py record || true
-          ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION"
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125
+        run: ./gradlew assembleRelease --stacktrace --info
 
-      - name: Sign APK with official TestKey
-        run: |
-          set -euo pipefail
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -1)
-          "$TOOLS/zipalign" -p -f 4 "$APK" DroidDeck-Exynos-Aligned.apk
-          "$TOOLS/apksigner" sign \
-            --ks keystore/testkey.p12 --ks-type PKCS12 --ks-pass pass:android \
-            --ks-key-alias testkey --key-pass pass:android \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out DroidDeck-Exynos-Optimized.apk DroidDeck-Exynos-Aligned.apk
-
-      - name: Upload Exynos-Optimized APK Artifact
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: DroidDeck-Exynos-Optimized-APK
-          path: DroidDeck-Exynos-Optimized.apk
-          retention-days: 14
+          name: DroidDeck-Exynos-Release-APK
+          path: app/build/outputs/apk/release/*.apk
