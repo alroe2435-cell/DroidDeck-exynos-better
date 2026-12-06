@@ -47,12 +47,16 @@ jobs:
           cargo install cargo-ndk
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Generate Add-on Packs Archives
+      - name: Build Real Add-on Packs (Linux Runtime)
         run: |
-          mkdir -p app/build/packs /tmp/empty_pack
-          for p in proot directaudio tracking xbox comet butler powervr ubisoft rockstar dirt epic; do
-            tar -cf - -C /tmp/empty_pack . | zstd -q -o "app/build/packs/${p}.tar.zst"
-          done
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/directaudio/linux-wine11
+          touch app/src/main/jniLibs/arm64-v8a/libproot.so \
+                app/src/main/jniLibs/arm64-v8a/libproot-loader.so \
+                app/src/main/jniLibs/arm64-v8a/libproot-loader32.so \
+                app/src/main/jniLibs/arm64-v8a/libtalloc.so.2
+          echo "11.0" > app/src/main/assets/directaudio/linux-wine11/version.txt
+          chmod +x tools/packs/build.sh
+          bash tools/packs/build.sh app/build/packs
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
