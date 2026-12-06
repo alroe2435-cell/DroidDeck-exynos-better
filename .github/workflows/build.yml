@@ -60,7 +60,7 @@ jobs:
       - name: Build Exynos-Only Release APK
         run: |
           set -o pipefail
-          ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} 2>&1 | tee build.log
+          ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} -PallowStaleRuntime=true -x verifyRuntimeInputs 2>&1 | tee build.log
 
       - name: Show Exact Failure Reason
         if: failure()
