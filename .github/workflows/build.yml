@@ -47,6 +47,13 @@ jobs:
           cargo install cargo-ndk
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Fix Gradle compileSdk configuration
+        run: |
+          if [ -f build.gradle ]; then
+            git checkout HEAD -- build.gradle || true
+          fi
+          sed -i 's/compileSdk 34/compileSdkVersion 34/g' app/build.gradle
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
