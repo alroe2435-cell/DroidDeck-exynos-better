@@ -58,7 +58,14 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Exynos-Only Release APK
-        run: ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} 2>&1 | tee build.log
+
+      - name: Show Exact Failure Reason
+        if: failure()
+        run: |
+          grep -B 3 -A 15 "What went wrong:" build.log || tail -n 30 build.log
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
