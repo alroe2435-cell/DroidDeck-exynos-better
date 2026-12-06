@@ -47,18 +47,16 @@ jobs:
           cargo install cargo-ndk
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Inspect and Fix Root build.gradle
+      - name: Force compileSdkVersion 34 in app/build.gradle
         run: |
-          echo "=== Root build.gradle content ==="
-          cat build.gradle || true
           python3 -c '
-          with open("build.gradle", "r") as f:
-              content = f.read()
-          if "abiFilters" in content and "subprojects" not in content and "buildscript" not in content:
-              with open("build.gradle", "w") as f:
-                  f.write("// cleaned root build.gradle\n")
+          with open("app/build.gradle", "r") as f:
+              text = f.read()
+          if "compileSdkVersion" not in text:
+              text = text.replace("android {", "android {\n    compileSdkVersion 34\n", 1)
+          with open("app/build.gradle", "w") as f:
+              f.write(text)
           '
-          sed -i 's/compileSdk 34/compileSdkVersion 34/g' app/build.gradle
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -68,7 +66,7 @@ jobs:
           GITHUB_ACTIONS: "false"
         run: |
           set -o pipefail
-          ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} -PallowStaleRuntime=true 2>&1 | tee build.log
+          ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} -PallowStaleRuntime=true --no-configuration-cache 2>&1 | tee build.log
 
       - name: Show Exact Failure Reason
         if: failure()
