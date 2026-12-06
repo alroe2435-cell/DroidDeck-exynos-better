@@ -47,17 +47,27 @@ jobs:
           cargo install cargo-ndk
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
-      - name: Trust Testkey Signature & Enable Auto-Download Runtime
+      - name: Trust Testkey Signature & Point Downloads to Official Repo
         run: |
           keytool -list -v -keystore keystore/testkey.p12 -storetype PKCS12 -storepass android -alias testkey | grep "SHA256:" | awk '{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]' > keystore/release-signer.sha256
-          echo "Updated release-signer.sha256 to: $(cat keystore/release-signer.sha256)"
+          python3 - << 'EOF'
+          import glob
+          for ext in ('*.kt', '*.java', '*.env', '*.json', '*.txt'):
+              for path in glob.glob(f'app/src/main/**/{ext}', recursive=True):
+                  with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                      text = f.read()
+                  new_text = text.replace('alroe243/DroidDeck-exynos-better', 'Droid-Deck/DroidDeck')
+                  if new_text != text:
+                      with open(path, 'w', encoding='utf-8') as f:
+                          f.write(new_text)
+                      print(f"Redirected repo URL in: {path}")
+          EOF
 
       - name: Apply Exynos Full-Support & Turbo Performance Patches
         run: |
           python3 - << 'EOF'
           import os, glob
 
-          # 1. Unlock Xclipse for both System Driver and Custom RADV drivers
           for ext in ('*.kt', '*.java'):
               for path in glob.glob(f'app/src/main/**/{ext}', recursive=True):
                   with open(path, 'r', encoding='utf-8', errors='ignore') as f:
@@ -69,9 +79,7 @@ jobs:
                   if code != orig:
                       with open(path, 'w', encoding='utf-8') as f:
                           f.write(code)
-                      print(f"Patched GPU driver check in: {path}")
 
-          # 2. Boost C++ / Vulkan compiler flags to -O3 for higher FPS
           cmake_file = 'app/src/main/cpp/CMakeLists.txt'
           if os.path.exists(cmake_file):
               with open(cmake_file, 'r', encoding='utf-8') as f:
@@ -81,7 +89,6 @@ jobs:
                   with open(cmake_file, 'w', encoding='utf-8') as f:
                       f.write(cmake)
 
-          # 3. Boost Rust store engine optimization
           cargo_file = 'app/src/main/rust/stores/Cargo.toml'
           if os.path.exists(cargo_file):
               with open(cargo_file, 'r', encoding='utf-8') as f:
@@ -113,6 +120,7 @@ jobs:
       - name: Build Exynos-Turbo Release APK
         env:
           DROIDDECK_UPDATE_CATALOG_BRANCH: "main"
+          DROIDDECK_BUILD_LABEL: "main at official"
         run: |
           set -o pipefail
           ./gradlew assembleRelease -PndkVersion=${{ env.NDK_VER }} -PallowStaleRuntime=true -x verifyRuntimeInputs 2>&1 | tee build.log
