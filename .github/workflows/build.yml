@@ -22,10 +22,15 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Build Dependencies (Ninja & CMake)
+      - name: Install Build Dependencies (Ninja, CMake, Zstd)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake unzip zip
+          sudo apt-get install -y ninja-build cmake unzip zip zstd tar curl wget
+
+      - name: Build Embedded Linux Add-on Packs
+        run: |
+          chmod +x tools/packs/build.sh
+          bash tools/packs/build.sh app/build/packs
 
       - name: Inject Exynos Hardware Optimizations & Auto-Loader
         run: |
@@ -96,9 +101,9 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-exynos-v2-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-gradle-exynos-v3-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-exynos-v2-
+            ${{ runner.os }}-gradle-exynos-v3-
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
