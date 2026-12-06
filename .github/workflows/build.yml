@@ -1,4 +1,4 @@
-name: Build Exynos-Optimized Release APK
+name: Build Exynos-Optimized DroidDeck APK
 
 on:
   push:
@@ -32,19 +32,19 @@ jobs:
         run: |
           rustup toolchain install stable
           rustup default stable
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          rustup target add aarch64-linux-android
           cargo install cargo-ndk
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Exynos-Only Release APK
+      - name: Build Exynos-Only APK
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125
-        run: ./gradlew assembleRelease --stacktrace --info
+        run: ./gradlew assembleDebug --stacktrace --info
 
-      - name: Upload Release APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DroidDeck-Exynos-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          name: DroidDeck-Exynos-APK
+          path: app/build/outputs/apk/debug/*.apk
