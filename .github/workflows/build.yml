@@ -22,25 +22,20 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Inspect and Run Original Repo Build Prep
+      - name: Install Build Dependencies & Build Native/Packs
         run: |
-          # הצגת קובץ ה-build.yml המקורי מההיסטוריה כדי לוודא שכל שלב רץ בדיוק כמו במקור
-          git show HEAD~3:.github/workflows/build.yml || git log -p -n 5 .github/workflows/build.yml | head -n 120
-          
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake unzip zip zstd tar curl wget autoconf automake libtool pkg-config
 
-          # מציאת הנתיב של ה-NDK המותקן בשרת
           export ANDROID_NDK_HOME=$(find $ANDROID_HOME/ndk -maxdepth 1 -type d | sort -V | tail -n 1)
           echo "Using NDK: $ANDROID_NDK_HOME"
 
-          # הרצת סקריפט בניית proot / native אם קיים ב-tools
-          if [ -f "tools/proot/build.sh" ]; then
-            chmod +x tools/proot/build.sh
-            bash tools/proot/build.sh
-          fi
+          # 1. קימפול proot עם נתיב היעד הנדרש ($1)
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          chmod +x tools/proot/build.sh
+          bash tools/proot/build.sh app/src/main/jniLibs/arm64-v8a
 
-          # הרצת כל סקריפטי ההכנה של החבילות
+          # 2. בניית חבילות הלינוקס המוטמעות
           chmod +x tools/packs/build.sh
           bash tools/packs/build.sh app/build/packs
 
